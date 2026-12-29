@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>3B Elektrik Alan (+ -)</title>
+
+  <script src="https://aframe.io/releases/1.2.0/aframe.min.js"></script>
+  <script src="https://raw.githack.com/AR-js-org/AR.js/3.4.5/aframe/build/aframe-ar.js"></script>
+</head>
+
+<body style="margin:0; overflow:hidden; touch-action:none;">
+
+<a-scene embedded arjs="sourceType: webcam; debugUIEnabled: false;">
+
+  <a-marker preset="hiro">
+
+    <a-entity id="model">
+
+      <!-- POZİTİF YÜK -->
+      <a-sphere position="-1 0 0" radius="0.15" color="red"></a-sphere>
+
+      <!-- NEGATİF YÜK -->
+      <a-sphere position="1 0 0" radius="0.15" color="blue"></a-sphere>
+
+      <!-- POZİTİF ETİKET -->
+      <a-entity position="-1 0.38 0">
+        <a-plane width="0.75" height="0.25" color="black" opacity="0.9"></a-plane>
+        <a-text value="POZİTİF (+)" color="white" align="center" position="0 0 0.02" width="3"></a-text>
+      </a-entity>
+
+      <!-- NEGATİF ETİKET -->
+      <a-entity position="1 0.38 0">
+        <a-plane width="0.75" height="0.25" color="black" opacity="0.9"></a-plane>
+        <a-text value="NEGATİF (-)" color="white" align="center" position="0 0 0.02" width="3"></a-text>
+      </a-entity>
+
+      <a-entity id="field"></a-entity>
+
+    </a-entity>
+
+  </a-marker>
+
+  <a-entity camera></a-entity>
+
+</a-scene>
+
+<script>
+
+const field = document.querySelector("#field");
+const model = document.querySelector("#model");
+
+const BLUE = "#174A9C";
+
+const charges = [
+  {x:-1, y:0, z:0, q: 1},
+  {x: 1, y:0, z:0, q:-1}
+];
+
+
+// ELEKTRİK ALANI
+
+function E(x,y,z){
+
+  let Ex = 0;
+  let Ey = 0;
+  let Ez = 0;
+
+  charges.forEach(c => {
+
+    let dx = x - c.x;
+    let dy = y - c.y;
+    let dz = z - c.z;
+
+    let r2 = dx*dx + dy*dy + dz*dz;
+    let r = Math.sqrt(r2);
+
+    if(r < 0.05) return;
+
+    Ex += c.q * dx / (r*r*r);
+    Ey += c.q * dy / (r*r*r);
+    Ez += c.q * dz / (r*r*r);
+
+  });
+
+  return {Ex,Ey,Ez};
+}
+
+
+// KALIN ÇİZGİ PARÇASI
+
+function addSegment(a,b){
+
+  const start = new AFRAME.THREE.Vector3(a.x,a.y,a.z);
+  const end = new AFRAME.THREE.Vector3(b.x,b.y,b.z);
+
+  const direction = new AFRAME.THREE.Vector3().subVectors(end,start);
+  const length = direction.length();
+
+  const geometry = new AFRAME.THREE.CylinderGeometry(
+    0.012,
+    0.012,
+    length,
+    8
+  );
+
+  const material = new AFRAME.THREE.MeshBasicMaterial({
+    color: BLUE
+  });
+
+  const mesh = new AFRAME.THREE.Mesh(geometry,material);
+
+  mesh.position.copy(start).add(end).multiplyScalar(0.5);
+
+  mesh.quaternion.setFromUnitVectors(
+    new AFRAME.THREE.Vector3(0,1,0),
+    direction.normalize()
+  );
+
+  field.object3D.add(mesh);
+}
+
+
+// HER ÇİZGİYE TEK VEKTÖR OKU
+
+function addArrow(points){
+
+  if(points.length < 10) return;
+
+  const mid = Math.floor(points.length / 2);
+
+  const tip = points[mid];
+
+  const before = points[mid-1];
+  const after = points[mid+1];
+
+  let dir = new AFRAME.THREE.Vector3(
+    after.x - before.x,
+    after.y - before.y,
+    after.z - before.z
+  ).normalize();
+
+  let reference = new AFRAME.THREE.Vector3(0,1,0);
+
+  if(Math.abs(dir.dot(reference)) > 0.95){
+    reference.set(1,0,0);
+  }
+
+  let side = new AFRAME.THREE.Vector3()
+    .crossVectors(dir,reference)
+    .normalize();
+
+  const arrowLength = 0.14;
+  const arrowWidth = 0.075;
+
+  let base = new AFRAME.THREE.Vector3(
+    tip.x,tip.y,tip.z
+  ).addScaledVector(dir,-arrowLength);
+
+  let left = base.clone().addScaledVector(side,arrowWidth);
+  let right = base.clone().addScaledVector(side,-arrowWidth);
+
+  addSegment(tip,left);
+  addSegment(tip,right);
+}
+
+
+// ÇİZGİ OLUŞTURMA
+
+function createLine(x,y,z,reverse=false){
+
+  const points = [];
+
+  for(let i=0; i<500; i++){
+
+    let f = E(x,y,z);
+
+    let mag = Math.sqrt(
+      f.Ex*f.Ex +
+      f.Ey*f.Ey +
+      f.Ez*f.Ez
+    );
+
+    if(mag < 0.0001) break;
+
+    const step = 0.025;
+    const sign = reverse ? -1 : 1;
+
+    let dx = sign * f.Ex / mag * step;
+    let dy = sign * f.Ey / mag * step;
+    let dz = sign * f.Ez / mag * step;
+
+    let nx = x + dx;
+    let ny = y + dy;
+    let nz = z + dz;
+
+    let positiveDistance =
+      Math.sqrt((nx+1)**2 + ny*ny + nz*nz);
+
+    let negativeDistance =
+      Math.sqrt((nx-1)**2 + ny*ny + nz*nz);
+
+    if(negativeDistance < 0.14){
+
+      points.push({x:nx,y:ny,z:nz});
+      break;
+    }
+
+    if(positiveDistance < 0.14){
+      break;
+    }
+
+    if(
+      Math.abs(nx) > 4 ||
+      Math.abs(ny) > 3 ||
+      Math.abs(nz) > 3
+    ){
+      break;
+    }
+
+    points.push({x:nx,y:ny,z:nz});
+
+    x=nx;
+    y=ny;
+    z=nz;
+  }
+
+  if(points.length < 8) return;
+
+  for(let i=1; i<points.length; i++){
+    addSegment(points[i-1],points[i]);
+  }
+
+  // HER ÇİZGİDE SADECE BİR OK
+  addArrow(points);
+}
+
+
+// POZİTİF YÜKTEN ÇIKAN ÇİZGİLER
+
+const startRadius = 0.20;
+
+for(let theta=0; theta<360; theta+=30){
+
+  let t = theta * Math.PI / 180;
+
+  for(let phi=-45; phi<=45; phi+=45){
+
+    let p = phi * Math.PI / 180;
+
+    let x = startRadius * Math.cos(p) * Math.cos(t);
+    let y = startRadius * Math.sin(p);
+    let z = startRadius * Math.cos(p) * Math.sin(t);
+
+    createLine(-1+x,y,z);
+  }
+}
+
+
+// NEGATİF KÜREYE SONSUZDAN GELEN ÇİZGİLER
+
+const outerRadius = 3.8;
+
+for(let theta=-85; theta<=85; theta+=30){
+
+  let t = theta * Math.PI / 180;
+
+  for(let phi=-70; phi<=70; phi+=35){
+
+    let p = phi * Math.PI / 180;
+
+    let x = outerRadius * Math.cos(p) * Math.cos(t);
+    let y = outerRadius * Math.sin(p);
+    let z = outerRadius * Math.cos(p) * Math.sin(t);
+
+    createLine(
+      1+x,
+      y,
+      z,
+      false
+    );
+  }
+}
+
+
+// SADECE TELEFON DOKUNMATİK KONTROLLERİ
+
+let scale = 1;
+
+let lastX = 0;
+let lastY = 0;
+
+let dragging = false;
+let lastPinch = 0;
+
+
+// TEK PARMAKLA DÖNDÜRME
+
+document.addEventListener("touchstart",function(e){
+
+  e.preventDefault();
+
+  if(e.touches.length === 1){
+
+    dragging = true;
+
+    lastX = e.touches[0].clientX;
+    lastY = e.touches[0].clientY;
+  }
+
+  if(e.touches.length === 2){
+
+    dragging = false;
+
+    let dx = e.touches[0].clientX - e.touches[1].clientX;
+    let dy = e.touches[0].clientY - e.touches[1].clientY;
+
+    lastPinch = Math.sqrt(dx*dx + dy*dy);
+  }
+
+},{passive:false});
+
+
+document.addEventListener("touchmove",function(e){
+
+  e.preventDefault();
+
+  // TEK PARMAK: DÖNDÜRME
+
+  if(e.touches.length === 1 && dragging){
+
+    let x = e.touches[0].clientX;
+    let y = e.touches[0].clientY;
+
+    let dx = x-lastX;
+    let dy = y-lastY;
+
+    model.object3D.rotation.y += dx*0.01;
+    model.object3D.rotation.x += dy*0.01;
+
+    lastX = x;
+    lastY = y;
+  }
+
+  // İKİ PARMAK: ZOOM
+
+  if(e.touches.length === 2){
+
+    let dx = e.touches[0].clientX - e.touches[1].clientX;
+    let dy = e.touches[0].clientY - e.touches[1].clientY;
+
+    let distance = Math.sqrt(dx*dx + dy*dy);
+
+    if(lastPinch > 0){
+
+      scale *= distance/lastPinch;
+
+      scale = Math.max(0.5,Math.min(3,scale));
+
+      model.object3D.scale.setScalar(scale);
+    }
+
+    lastPinch = distance;
+  }
+
+},{passive:false});
+
+
+document.addEventListener("touchend",function(e){
+
+  dragging = false;
+  lastPinch = 0;
+
+},{passive:false});
+
+
+document.addEventListener("touchcancel",function(){
+
+  dragging = false;
+  lastPinch = 0;
+
+},{passive:false});
+
+</script>
+
+</body>
+</html>
